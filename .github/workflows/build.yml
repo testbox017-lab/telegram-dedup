@@ -1,0 +1,61 @@
+name: Сборка
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Тесты
+        run: dotnet test src/Tests -c Release
+
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Сборка .exe
+        run: dotnet publish src/App -c Release -p:PublishSingleFile=true -p:DebugType=none -o out
+      - name: Самопроверка .exe
+        run: |
+          $p = Start-Process out/TelegramDedup.exe -ArgumentList '--selftest', "$PWD/selftest.txt" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'Самопроверка не закончилась' }
+          Get-Content selftest.txt
+          Get-ChildItem out
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: TelegramDedup, path: out/TelegramDedup.exe }
+
+  shots:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Снимки окон
+        run: |
+          dotnet build src/Shots -c Release -o shots-bin
+          $p = Start-Process shots-bin/Shots.exe -ArgumentList "$PWD/shots" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'Снимки не закончились' }
+          if (Test-Path shots/error.txt) { Get-Content shots/error.txt; exit 1 }
+      - name: Планировщик принимает задачу
+        run: |
+          schtasks /Create /F /TN "Проверка" /XML shots/task.xml
+          if ($LASTEXITCODE) { exit 1 }
+          schtasks /Query /TN "Проверка" /V /FO LIST
+          schtasks /Delete /F /TN "Проверка"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: shots, path: shots }
