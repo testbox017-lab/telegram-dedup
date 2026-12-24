@@ -4,7 +4,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>Dedup.App</RootNamespace>
     <AssemblyName>TelegramDedup</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>Дубликаты в Telegram</Product>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>   <!-- только ради значка в трее (NotifyIcon) -->

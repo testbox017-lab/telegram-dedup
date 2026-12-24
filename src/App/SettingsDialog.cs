@@ -5,7 +5,7 @@ namespace Dedup.App;
 /// <summary>Настройки по вкладкам. Меняется копия, в дело она идёт только по «Сохранить».</summary>
 public static class SettingsDialog
 {
-    public static readonly string[] Tabs = ["Что искать", "Что не удалять", "Корзина", "Запуск", "Прочее", "Аккаунт"];
+    public static readonly string[] Tabs = ["Что искать", "Что не удалять", "Корзина", "Запуск", "Прочее", "Аккаунт", "Обновление"];
 
     public static void Show(Window owner, Shell shell) => Build(owner, shell, Autorun.HasTask(), Autorun.HasPythonTask()).ShowDialog();
 
@@ -108,6 +108,20 @@ public static class SettingsDialog
             })),
             Ui.Small(s.PythonFolder == "" ? "" : $"Связана с версией на Python: {s.PythonFolder}. Пока та работает, здесь ничего не удаляется, чтобы не пропали обе копии."));
 
+        // Обновление
+        var autoUpdate = Check("Обновлять программу автоматически", s.AutoUpdate, "Новая версия ставится, когда программа свободна. Проверку и удаление она не прерывает, наблюдение после обновления продолжится само.");
+        var checkedInfo = Ui.Text("");
+        Button check = null!;
+        check = Ui.Button("Проверить сейчас", async () =>
+        {
+            check.IsEnabled = false;
+            checkedInfo.Text = "Проверяю…";
+            await shell.CheckUpdate(text => checkedInfo.Text = text);
+            if (shell.NewVersion != null && shell.UpdateWanted) checkedInfo.Text += "\nПока открыты настройки, она не установится.";
+            check.IsEnabled = true;
+        });
+        var update = Ui.Column(Ui.Text($"Установлена версия {Program.Version}.").With(bottom: 8), autoUpdate, Ui.Row(check).With(top: 10), checkedInfo.With(top: 2));
+
         bool Save()
         {
             try
@@ -122,6 +136,7 @@ public static class SettingsDialog
                 (s.MaxGroups, s.TextMinLen, s.SimilarPremark) = ((int)Read(groups, "Групп в окне просмотра", 1, 5000), (int)Read(text, "Тексты не короче", 1, 4096), premark.IsChecked == true);
                 (s.HistoryWait, s.DeleteWait) = (Read(history, "Пауза между запросами", 0, 60), Read(pause, "Пауза между удалениями", 0, 60));
                 (s.RecheckHours, s.WatchEvery) = (Read(recheck, "Не перепроверять", 0, 8760), Read(every, "Наблюдение: раз в", 5, 86400));
+                s.AutoUpdate = autoUpdate.IsChecked == true;
                 s.LogFontSize = Read(font, "Размер шрифта журнала", 10, 30);
                 (s.AutoDelete, s.AutoNotify, s.WatchDelete, s.RemoteCommands) = (autoDelete.IsChecked == true, notify.IsChecked == true, watchDelete.IsChecked == true, remote.IsChecked == true);
                 if (!TimeOnly.TryParseExact(at.Text.Trim(), ["HH:mm", "H:mm"], out var time)) throw new FormatException("Время нужно в виде 14:00.");
@@ -138,7 +153,7 @@ public static class SettingsDialog
         }
 
         var tabs = new TabControl();
-        foreach (var (name, body) in Tabs.Zip((UIElement[])[find, protect, trash, start, other, account]))
+        foreach (var (name, body) in Tabs.Zip((UIElement[])[find, protect, trash, start, other, account, update]))
             tabs.Items.Add(new TabItem { Header = name, Content = Ui.Scroll(new Border { Child = body, Padding = new(4, 14, 0, 8) }) });
         var save = Ui.Button("Сохранить", () => { if (Save()) w.Close(); }, true);
         return w = Ui.Dialog(owner, "Настройки", 720, 640, tabs, save, Ui.Button("Отмена", () => w.Close()));

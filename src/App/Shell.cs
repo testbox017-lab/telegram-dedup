@@ -57,19 +57,110 @@ public sealed class Shell : IOutput
 
     // ---------------------------------------------------------------- запуск
 
-    /// <param name="args">--auto — по расписанию, --watch — вместе с Windows: наблюдение из трея</param>
+    /// <param name="args">--auto — по расписанию; --watch — вместе с Windows: наблюдение из трея; после обновления --updated, --tray, --resume delete|log</param>
     public void Start(string[] args)
     {
         var (auto, watch) = (args.Contains("--auto"), args.Contains("--watch"));
         _tray = new(this);
-        if (watch) _opened = true;   // остаётся в трее
+        if (args.Contains("--updated")) Say($"Программа обновлена до версии {Program.Version}.");
+        var tray = args.Contains("--tray");
+        if (watch || tray) _opened = true;   // остаётся в трее
         else if (!auto) ShowWindow();
+        _ = Updates();
         if (Cfg.ApiId == 0 || Cfg.ApiHash == "")
         {
             if (auto || watch) { Quit(1); return; }
             if (!Setup()) { Quit(); return; }
         }
-        Connect(ask: !auto && !watch, then: auto ? () => Auto() : watch ? () => StartWatch(Cfg.WatchDelete, false) : null);
+        if (Array.IndexOf(args, "--resume") is >= 0 and var at) Connect(ask: false, then: () => StartWatch(args.ElementAtOrDefault(at + 1) == "delete", false));
+        else Connect(ask: !auto && !watch && !tray, then: auto ? () => Auto() : watch ? () => StartWatch(Cfg.WatchDelete, false) : null);
+    }
+
+    // ---------------------------------------------------------------- обновление
+
+    private readonly Updater _updater = new(Program.UpdateSource, new(Program.Version));
+    private bool _downloaded, _checking;
+    /// <summary>Найдена новая версия. Задают снаружи только для снимков.</summary>
+    public UpdateInfo? NewVersion { get; set; }
+    /// <summary>Человек согласился обновить (или включено автоматическое обновление).</summary>
+    public bool UpdateWanted { get; private set; }
+
+    private async Task Updates()
+    {
+        await Install.Clean();
+        _ = WatchFree();
+        // Нет связи — повторяем через полчаса, иначе раз в шесть часов
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        while (!Quitting) await Task.Delay(await CheckUpdate() ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(30));
+    }
+
+    /// <summary>Не DispatcherTimer: у него низкий приоритет, и занятое окно может его надолго отложить.</summary>
+    private async Task WatchFree()
+    {
+        while (!Quitting)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            InstallWhenFree();
+        }
+    }
+
+    /// <summary>false — проверить не удалось.</summary>
+    /// <param name="tell">куда, кроме журнала, написать итог: проверку попросил человек</param>
+    public async Task<bool> CheckUpdate(Action<string>? tell = null)
+    {
+        void Tell(string text) { Say(text); tell?.Invoke(text); }
+        if (_checking) { tell?.Invoke("Проверка уже идёт, итог будет в журнале."); return true; }
+        _checking = true;
+        try
+        {
+            if (!_downloaded && await _updater.Check() is { } found && found != NewVersion)
+            {
+                NewVersion = found;
+                Window.Refresh();
+                Tell($"Вышла новая версия {found.Version}." + (Cfg.AutoUpdate ? " Поставлю её, как только программа освободится." : " Нажмите «Обновить»."));
+            }
+            else if (tell != null) Tell(NewVersion == null ? $"У вас последняя версия, {Program.Version}." : $"Версия {NewVersion.Version} уже найдена.");
+            if (NewVersion != null && (Cfg.AutoUpdate || UpdateWanted)) await Download();
+            return true;
+        }
+        catch (Exception e) when (e is System.Net.Http.HttpRequestException or TaskCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _log.Write($"Обновление: {e.Message}");
+            if (tell != null || UpdateWanted) Tell("Не удалось проверить или скачать обновление. Попробую позже.");
+            return false;
+        }
+        finally
+        {
+            _checking = false;
+            Window.Refresh();
+        }
+    }
+
+    private async Task Download()
+    {
+        UpdateWanted = true;
+        if (_downloaded) return;
+        await _updater.Download(NewVersion!, Install.Fresh);
+        _downloaded = true;
+    }
+
+    /// <summary>Кнопка «Обновить».</summary>
+    public async void UpdateNow()
+    {
+        UpdateWanted = true;
+        Window.Refresh();
+        if (Busy && !_watching) Say("Обновлю программу, когда закончится текущая работа.");
+        await CheckUpdate();
+        InstallWhenFree();
+    }
+
+    /// <summary>Проверку и удаление не прерываем: ждём конца, а при наблюдении паузы, и потом продолжаем его в том же режиме.</summary>
+    private void InstallWhenFree()
+    {
+        if (!_downloaded || Quitting || _autoWaits || Window.OwnedWindows.Count > 0) return;
+        if (Busy && !(_watching && Engine.Resting && !Engine.AutoAsked)) return;
+        Say($"Ставлю версию {NewVersion!.Version}, программа откроется снова…");
+        Quit(restart: [.. _watching ? ["--resume", Engine.WatchDeletes ? "delete" : "log"] : (string[])[], .. Window.IsVisible ? (string[])[] : ["--tray"]]);
     }
 
     /// <summary>Первый запуск: ключи или перенос из версии на Python. false — отменили.</summary>
@@ -303,7 +394,8 @@ public sealed class Shell : IOutput
         return true;
     }
 
-    public async void Quit(int code = 0)
+    /// <param name="restart">с чем снова открыть программу после обновления; null — не открывать</param>
+    public async void Quit(int code = 0, string[]? restart = null, bool install = true)
     {
         if (Quitting) return;
         Quitting = true;
@@ -314,6 +406,9 @@ public sealed class Shell : IOutput
         await Task.WhenAny(_job, Task.Delay(TimeSpan.FromSeconds(12)));
         await Task.WhenAny(DropConnection(), Task.Delay(TimeSpan.FromSeconds(3)));
         _tray?.Dispose();
+        // Скачанное обновление ставим и при обычном выходе, но программу тогда не открываем
+        try { if (_downloaded && install) Install.Begin(restart); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException) { _log.Write("Обновление не запустилось: " + e.Message); }
         Application.Current.Shutdown(code);
     }
 

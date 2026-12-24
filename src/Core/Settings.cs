@@ -56,6 +56,8 @@ public sealed class Settings
 
     /// <summary>Папка версии на Python: пока та работает, ничего не удаляем.</summary>
     public string PythonFolder { get; set; } = "";
+    /// <summary>Ставить новые версии без вопроса.</summary>
+    public bool AutoUpdate { get; set; } = true;
     public double LogFontSize { get; set; } = 14;
     public bool TrayHintShown { get; set; }
 

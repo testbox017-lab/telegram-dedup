@@ -37,6 +37,39 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: TelegramDedup, path: out/TelegramDedup.exe }
 
+  update:   # прежняя версия находит новую, ставит её на своё место и открывается снова
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Обновление на настоящих .exe
+        run: |
+          dotnet publish src/App -c Release -p:PublishSingleFile=true -p:DebugType=none -o app
+          dotnet publish src/App -c Release -p:PublishSingleFile=true -p:DebugType=none -p:Version=99.0.0 -o feed
+          Move-Item feed/TelegramDedup.exe feed/TelegramDedup-99.0.0.exe
+          $sha = (Get-FileHash feed/TelegramDedup-99.0.0.exe -Algorithm SHA256).Hash
+          @{ version = '99.0.0'; file = 'TelegramDedup-99.0.0.exe'; sha256 = $sha } | ConvertTo-Json | Set-Content feed/update.json
+          $web = Start-Process python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1', '--directory', "$PWD/feed" -PassThru
+          # Выдуманные ключи: без них программа спросила бы их в окне и ждала ответа
+          $key = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes('0' * 32), $null, 'CurrentUser'))
+          @{ ApiId = 1; ApiHashProtected = $key } | ConvertTo-Json | Set-Content app/settings.json
+          $env:DEDUP_UPDATE_SOURCE = 'http://127.0.0.1:8123/'
+          Start-Process app/TelegramDedup.exe -ArgumentList '--watch'
+          $done = $false
+          foreach ($i in 1..60) {
+            Start-Sleep 2
+            if ((Get-Item app/TelegramDedup.exe -ErrorAction Ignore).VersionInfo.FileVersion -like '99.*' -and (Get-Content app/dedup.log -Raw) -match 'обновлена до версии 99.0.0' -and -not (Test-Path app/TelegramDedup.new.exe)) { $done = $true; break }
+          }
+          Get-Content app/dedup.log
+          Get-ChildItem app
+          $run = @(Get-Process TelegramDedup* -ErrorAction Ignore)
+          "Запущено копий: $($run.Count)"
+          $run | Stop-Process -Force
+          Stop-Process $web
+          if (-not $done -or $run.Count -ne 1 -or -not (Test-Path app/TelegramDedup.old.exe)) { throw 'Обновление не прошло' }
+
   shots:
     runs-on: windows-latest
     timeout-minutes: 15

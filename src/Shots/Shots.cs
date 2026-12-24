@@ -60,7 +60,10 @@ internal static class Shots
         shell.Progress(0.42, "Прочитано новых сообщений: 34100, файлов: 27012 (42 %, осталось ~8 мин 10 с)");
         await Take(main, dir, prefix + "2-running", close: false);
         (main.Width, main.Height) = (main.MinWidth, main.MinHeight);
+        shell.NewVersion = new("1.2.0", "a.exe", "");
+        main.Refresh();
         await Take(main, dir, prefix + "2-smallest", close: false);
+        shell.NewVersion = null;
         (main.Width, main.Height) = (900, 720);
         shell.Stop();
         await Task.Delay(200);

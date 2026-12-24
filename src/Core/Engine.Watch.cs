@@ -12,7 +12,12 @@ public sealed partial class Engine
     /// <summary>Идёт пауза между проверками: значок в трее стоит.</summary>
     public bool Resting { get; private set; }
 
+    /// <summary>Наблюдение удаляет дубли; false и тогда, когда стоп-кран перевёл его в «только журнал».</summary>
+    public bool WatchDeletes { get; private set; }
+
     private volatile bool _autoAsked;
+    /// <summary>Проверка по расписанию ещё ждёт своей очереди внутри наблюдения.</summary>
+    public bool AutoAsked => _autoAsked;
     /// <summary>Пришло время по расписанию, а наблюдение уже идёт: проверка пройдёт внутри него.</summary>
     public void AskAuto() => _autoAsked = true;
 
@@ -117,6 +122,7 @@ public sealed partial class Engine
                 if (Environment.TickCount64 - saved >= Cfg.SaveEvery * 1000) { Store.Save(chat.Id, w.Cache); saved = Environment.TickCount64; }
                 if (Environment.TickCount64 - told >= 3_600_000) { Say($"За {Fmt.Duration((Environment.TickCount64 - started) / 1000.0)}: {Counts()}."); told = Environment.TickCount64; }
                 _out.Progress(null, $"Наблюдаю. {Counts()}");
+                WatchDeletes = n.Delete;
                 Resting = true;
                 try { await Delay(TimeSpan.FromSeconds(wait), ct); }
                 finally { Resting = false; }

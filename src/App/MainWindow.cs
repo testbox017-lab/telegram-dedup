@@ -8,7 +8,8 @@ public sealed class MainWindow : Window
 {
     private const int MaxLines = 2000;
     private readonly Shell _shell;
-    private readonly TextBlock _chat = Ui.Text("", 18, true), _info = Ui.Small(""), _rules = Ui.Small(""), _status = Ui.Text("");
+    private readonly TextBlock _chat = Ui.Text("", 18, true), _info = Ui.Small(""), _rules = Ui.Small(""), _status = Ui.Text(""), _news = Ui.Text("");
+    private readonly Border _newsCard;
     private readonly ProgressBar _bar = new() { Maximum = 1, Height = 6 };
     private readonly TextBox _logBox = new()
     {
@@ -16,7 +17,7 @@ public sealed class MainWindow : Window
         VerticalContentAlignment = VerticalAlignment.Top, MinHeight = 120,
     };
     private readonly Queue<string> _lines = new();
-    private readonly Button _login, _stop, _look, _delete;
+    private readonly Button _login, _update, _stop, _look, _delete;
     private readonly MenuItem _lookSimilar, _deleteSimilar, _openReport;
     private readonly List<Control> _needChat = [], _needReady = [];
     private (string Path, DateTime At, int Count) _pending;
@@ -56,6 +57,7 @@ public sealed class MainWindow : Window
         card.Children.Add(Ui.Column(_chat.With(bottom: 2), _info));
 
         _login = B(null, "Войти в Telegram", _shell.AskKeysAndConnect, true);
+        _update = B(null, "Обновить", _shell.UpdateNow, true);
         _look = B(_needChat, "Посмотреть найденное", () => Look(false), tip: "Картинки оригиналов и дублей. Здесь можно снять отметку с того, что нужно оставить");
         _delete = B(_needChat, "Удалить дубли…", () => _shell.Work("Удаление дублей…", (c, ct) => _shell.Engine.DeleteReport(c, _shell.Ask, ct)), tip: "Удаляет то, что отмечено в последнем отчёте. Сначала сверит каждую пару и спросит");
         _stop = B(null, "Стоп", () => { _shell.Stop(); SetStatus("Останавливаю: жду ответа Telegram…"); });
@@ -78,6 +80,12 @@ public sealed class MainWindow : Window
             (menu.PlacementTarget, menu.Placement) = (more, System.Windows.Controls.Primitives.PlacementMode.Bottom);
             menu.IsOpen = true;
         });
+        var newsRow = new DockPanel();
+        DockPanel.SetDock(_update, Dock.Right);
+        newsRow.Children.Add(_update.With(left: 12));
+        newsRow.Children.Add(_news);
+        _newsCard = Ui.Card(newsRow).With(bottom: 12);
+        _newsCard.SetResourceReference(Border.BorderBrushProperty, "AccentFillColorDefaultBrush");
         // Шрифт строки заголовка задаёт Windows, поэтому крупное название — в самом окне
         var head = new StackPanel { Orientation = Orientation.Horizontal };
         var version = Ui.Text($"версия {Program.Version}", 14, brush: "TextFillColorSecondaryBrush");
@@ -90,7 +98,7 @@ public sealed class MainWindow : Window
         actions.Children.Add(side);
         actions.Children.Add(Ui.Row(_login, B(_needChat, "Проверить", () => _shell.Work("Проверка…", (c, ct) => _shell.Engine.Check(c, false, ct)), true, "Ищет дубли и пишет отчёт. Ничего не удаляет"), _look, _delete, _stop));
 
-        var top = Ui.Column(head.With(bottom: 12), Ui.Card(card), _rules.With(top: 8, left: 2), actions.With(top: 12), _status.With(top: 4, bottom: 6, left: 2), _bar.With(bottom: 8));
+        var top = Ui.Column(head.With(bottom: 12), _newsCard, Ui.Card(card), _rules.With(top: 8, left: 2), actions.With(top: 12), _status.With(top: 4, bottom: 6, left: 2), _bar.With(bottom: 8));
         var dock = new DockPanel { Margin = new(18) };
         DockPanel.SetDock(top, Dock.Top);
         dock.Children.Add(top);
@@ -120,6 +128,9 @@ public sealed class MainWindow : Window
         _logBox.FontSize = Math.Clamp(cfg.LogFontSize, 10, 30);
         _bar.Visibility = busy ? Visibility.Visible : Visibility.Hidden;
         _login.Visibility = ready || busy ? Visibility.Collapsed : Visibility.Visible;
+        _update.Visibility = _shell.NewVersion != null && !_shell.UpdateWanted && !cfg.AutoUpdate ? Visibility.Visible : Visibility.Collapsed;
+        _newsCard.Visibility = _shell.NewVersion != null ? Visibility.Visible : Visibility.Collapsed;
+        _news.Text = $"Есть новая версия {_shell.NewVersion?.Version}." + (_shell.UpdateWanted || cfg.AutoUpdate ? " Поставлю её, как только программа освободится." : "");
         foreach (var b in _needReady) b.IsEnabled = ready && !busy;
         foreach (var b in _needChat) b.IsEnabled = ready && !busy && chat != null;
         _look.IsEnabled &= made != null;
