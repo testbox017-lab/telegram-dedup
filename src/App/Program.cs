@@ -5,9 +5,9 @@ public static class Program
     public const string Title = "Дубликаты в Telegram";
     public static string Version => typeof(Program).Assembly.GetName().Version!.ToString(3);
 
-    /// <summary>Отдельное открытое хранилище: только готовый .exe и update.json. Переменная среды — для проверки обновления.</summary>
+    /// <summary>Ветка updates открытого хранилища: только готовый .exe и update.json. Переменная среды — для проверки обновления.</summary>
     public static string UpdateSource => Environment.GetEnvironmentVariable("DEDUP_UPDATE_SOURCE")
-        ?? "https://raw.githubusercontent.com/testbox017-lab/telegram-dedup-updates/main/";
+        ?? "https://raw.githubusercontent.com/testbox017-lab/telegram-dedup/updates/";
 
     /// <summary>Папка, где лежит .exe: рядом с ним все файлы программы.</summary>
     public static string Dir => Path.GetDirectoryName(Environment.ProcessPath)!;

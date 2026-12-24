@@ -2,6 +2,7 @@ name: Сборка
 
 on:
   push:
+    branches-ignore: [updates]
   workflow_dispatch:
 
 permissions:
